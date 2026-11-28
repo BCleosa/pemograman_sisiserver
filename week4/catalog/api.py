@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Optional
 
 from django.db import IntegrityError, transaction
@@ -5,11 +6,14 @@ from django.shortcuts import get_object_or_404
 from ninja import NinjaAPI, Schema
 from ninja.errors import HttpError
 
-from datetime import datetime
 from catalog.models import Course, Enrollment, Lesson
+from users.api import router as auth_router
 from users.models import User
+from users.auth import jwt_auth
+from users.permissions import require_roles, can_manage_course
 
 api = NinjaAPI(title="Simple LMS API", version="1.0")
+api.add_router("/auth/", auth_router)
 
 
 # ---------------------------------------------------------------
@@ -102,8 +106,14 @@ def course_lessons(request, course_id: int):
 # ---------------------------------------------------------------
 # Lab E - POST tambah Course
 # ---------------------------------------------------------------
-@api.post("/courses", response={201: CourseOut})
+@api.post("/courses", auth=jwt_auth, response={201: CourseOut})
 def create_course(request, payload: CourseIn):
+    require_roles(request.auth, "ADMIN", "LECTURER")
+
+    if request.auth.role == "LECTURER":
+        if payload.lecturer_id != request.auth.pk:
+            raise HttpError(403, "Tidak boleh membuat Course untuk dosen lain")
+
     if not payload.code.strip() or not payload.title.strip():
         raise HttpError(400, "Kode dan judul wajib diisi")
 
@@ -130,12 +140,18 @@ def create_course(request, payload: CourseIn):
 # ---------------------------------------------------------------
 # Lab F - PUT, PATCH, DELETE Course
 # ---------------------------------------------------------------
-@api.put("/courses/{course_id}", response=CourseOut)
+@api.put("/courses/{course_id}", auth=jwt_auth, response=CourseOut)
 def update_course(request, course_id: int, payload: CourseUpdate):
     course = get_object_or_404(Course, pk=course_id)
+    if not can_manage_course(request.auth, course):
+        raise HttpError(403, "Forbidden")
 
     if not payload.code.strip() or not payload.title.strip():
         raise HttpError(400, "Kode dan judul wajib diisi")
+
+    if request.auth.role == "LECTURER":
+        if payload.lecturer_id != request.auth.pk:
+            raise HttpError(403, "Tidak boleh mengganti pemilik Course")
 
     lecturer = User.objects.filter(
         id=payload.lecturer_id, role="LECTURER"
@@ -158,13 +174,19 @@ def update_course(request, course_id: int, payload: CourseUpdate):
     return to_course_out(course)
 
 
-@api.patch("/courses/{course_id}", response=CourseOut)
+@api.patch("/courses/{course_id}", auth=jwt_auth, response=CourseOut)
 def patch_course(request, course_id: int, payload: CoursePatch):
     course = get_object_or_404(Course, pk=course_id)
+    if not can_manage_course(request.auth, course):
+        raise HttpError(403, "Forbidden")
+
     data = payload.dict(exclude_unset=True)
 
     if not data:
         raise HttpError(400, "Tidak ada data yang diperbarui")
+
+    if any(value is None for value in data.values()):
+        raise HttpError(400, "Field tidak boleh null")
 
     if "code" in data:
         if not data["code"].strip():
@@ -183,6 +205,9 @@ def patch_course(request, course_id: int, payload: CoursePatch):
         course.is_active = data["is_active"]
 
     if "lecturer_id" in data:
+        if request.auth.role == "LECTURER":
+            if data["lecturer_id"] != request.auth.pk:
+                raise HttpError(403, "Tidak boleh mengganti pemilik Course")
         lecturer = User.objects.filter(
             id=data["lecturer_id"], role="LECTURER"
         ).first()
@@ -199,9 +224,11 @@ def patch_course(request, course_id: int, payload: CoursePatch):
     return to_course_out(course)
 
 
-@api.delete("/courses/{course_id}", response={204: None})
+@api.delete("/courses/{course_id}", auth=jwt_auth, response={204: None})
 def delete_course(request, course_id: int):
     course = get_object_or_404(Course, pk=course_id)
+    if not can_manage_course(request.auth, course):
+        raise HttpError(403, "Forbidden")
     course.delete()
     return 204, None
 
