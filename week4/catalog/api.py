@@ -1,3 +1,5 @@
+from catalog.cache_utils import invalidate_course_cache
+from django.core.cache import cache
 from typing import Optional
 from datetime import datetime
 from decimal import Decimal
@@ -94,10 +96,17 @@ def list_courses(request, limit: int = 20):
 
 @api.get("/courses/{course_id}", response=CourseOut)
 def detail_course(request, course_id: int):
+    key = f"course:detail:{course_id}"
+    data = cache.get(key)
+    if data is not None:
+        return data
+
     course = get_object_or_404(
         Course.objects.select_related("lecturer"), pk=course_id
     )
-    return to_course_out(course)
+    data = to_course_out(course)
+    cache.set(key, data, timeout=300)
+    return data
 
 
 # ---------------------------------------------------------------
@@ -154,6 +163,7 @@ def create_course(request, payload: CourseIn):
     except IntegrityError:
         raise HttpError(400, "Kode Course sudah digunakan")
 
+    invalidate_course_cache(course.pk)
     return 201, to_course_out(course)
 
 
@@ -188,6 +198,7 @@ def update_course(request, course_id: int, payload: CourseUpdate):
     except IntegrityError:
         raise HttpError(400, "Kode Course sudah digunakan")
 
+    invalidate_course_cache(course.pk)
     return to_course_out(course)
 
 
@@ -238,6 +249,7 @@ def patch_course(request, course_id: int, payload: CoursePatch):
     except IntegrityError:
         raise HttpError(400, "Kode Course sudah digunakan")
 
+    invalidate_course_cache(course.pk)
     return to_course_out(course)
 
 
@@ -246,7 +258,9 @@ def delete_course(request, course_id: int):
     course = get_object_or_404(Course, pk=course_id)
     if not can_manage_course(request.auth, course):
         raise HttpError(403, "Forbidden")
+    old_id = course.pk
     course.delete()
+    invalidate_course_cache(old_id)
     return 204, None
 
     
