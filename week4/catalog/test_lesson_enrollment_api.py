@@ -2,6 +2,7 @@ from django.test import TestCase
 
 from catalog.models import Course, Enrollment, Lesson
 from users.models import User
+from users.security import create_access_token
 
 
 class LessonEnrollmentAPITest(TestCase):
@@ -19,7 +20,10 @@ class LessonEnrollmentAPITest(TestCase):
             course=self.course, title="Lesson Awal", content="isi", order=1
         )
 
-    # ---------- Lesson ----------
+    def _bearer(self, user):
+        return {"HTTP_AUTHORIZATION": "Bearer " + create_access_token(user)}
+
+    # ---------- Lesson (dosen pemilik Course) ----------
     def test_create_lesson_success(self):
         response = self.client.post(
             "/api/lessons",
@@ -30,6 +34,7 @@ class LessonEnrollmentAPITest(TestCase):
                 "order": 2,
             },
             content_type="application/json",
+            **self._bearer(self.lecturer),
         )
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json()["title"], "Lesson Baru")
@@ -42,6 +47,7 @@ class LessonEnrollmentAPITest(TestCase):
             f"/api/lessons/{self.lesson.id}",
             data={"title": "Judul Diperbarui"},
             content_type="application/json",
+            **self._bearer(self.lecturer),
         )
         self.assertEqual(response.status_code, 200)
         self.lesson.refresh_from_db()
@@ -49,7 +55,10 @@ class LessonEnrollmentAPITest(TestCase):
         self.assertEqual(self.lesson.order, 1)
 
     def test_delete_lesson_success(self):
-        response = self.client.delete(f"/api/lessons/{self.lesson.id}")
+        response = self.client.delete(
+            f"/api/lessons/{self.lesson.id}",
+            **self._bearer(self.lecturer),
+        )
         self.assertEqual(response.status_code, 204)
         self.assertFalse(Lesson.objects.filter(id=self.lesson.id).exists())
 
@@ -63,6 +72,7 @@ class LessonEnrollmentAPITest(TestCase):
                 "order": 1,
             },
             content_type="application/json",
+            **self._bearer(self.lecturer),
         )
         self.assertEqual(response.status_code, 404)
 
@@ -76,6 +86,7 @@ class LessonEnrollmentAPITest(TestCase):
                 "order": 1,
             },
             content_type="application/json",
+            **self._bearer(self.lecturer),
         )
         self.assertEqual(response.status_code, 400)
 
@@ -85,6 +96,7 @@ class LessonEnrollmentAPITest(TestCase):
             "/api/enrollments",
             data={"student_id": self.student.id, "course_id": self.course.id},
             content_type="application/json",
+            **self._bearer(self.student),
         )
         self.assertEqual(response.status_code, 201)
         self.assertTrue(
@@ -99,8 +111,9 @@ class LessonEnrollmentAPITest(TestCase):
             "/api/enrollments",
             data={"student_id": self.student.id, "course_id": self.course.id},
             content_type="application/json",
+            **self._bearer(self.student),
         )
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 409)
         self.assertEqual(
             Enrollment.objects.filter(
                 student=self.student, course=self.course
@@ -113,5 +126,6 @@ class LessonEnrollmentAPITest(TestCase):
             "/api/enrollments",
             data={"student_id": self.lecturer.id, "course_id": self.course.id},
             content_type="application/json",
+            **self._bearer(self.lecturer),
         )
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 403)

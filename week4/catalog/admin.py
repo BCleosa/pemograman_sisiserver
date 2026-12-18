@@ -24,7 +24,11 @@ class SubmissionAdmin(admin.ModelAdmin):
     )
 
 
-admin.site.register(Assignment)
+@admin.register(Assignment)
+class AssignmentAdmin(admin.ModelAdmin):
+    list_display = ("id", "course", "title", "deadline")
+    search_fields = ("title", "course__code")
+    list_filter = ("course",)
 
 
 @admin.register(Course)
